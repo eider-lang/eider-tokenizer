@@ -1,0 +1,9 @@
+[package]
+name = "tokenizer"
+version = "0.11.0"
+eider = "0.11"
+description = "BERT WordPiece tokenization from a tokenizer.json, with the same ids as Hugging Face's tokenizers"
+
+[deps.json]
+git = "https://github.com/eider-lang/eider-json.git"
+version = "0.11.1"

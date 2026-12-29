@@ -1,0 +1,56 @@
+// What scripts/compare.sh compares with the reference (tools/reference), in the same form:
+//   tokens normal                     every character's normal form
+//   tokens ids TOKENIZER.json MAX     for each line of stdin, a JSON text or [text, text]: ids TAB type ids
+import core.sys
+import json
+import std.bytes
+import std.env
+import std.fs
+import std.io
+import std.strings
+import std.utf8
+import tokenizer
+import tokenizer.bert
+
+fn list(ids: List[u32], inout out: List[u8]) {
+    for i in 0..ids.len() {
+        if i > 0 { out.push(32) }
+        out.extend(bytes.from_u64(ids[i] as u64))
+    }
+}
+
+fn text(d: json.Doc, id: u32) -> String { String.from_bytes(json.as_str(d, id).unwrap()).unwrap() }
+
+fn main() -> Result[(), String] uses io, fs {
+    let args = env.args()
+    let mut out: List[u8] = List.new()
+    if args[1] == sys.lit("normal") {
+        let last: u32 = 1114112
+        for c in 1..last {
+            if !utf8.is_scalar(c) { continue }
+            out.extend(bytes.from_u64(c as u64))
+            out.push(9)
+            for n in bert.normalize(List[c]) { utf8.push(inout out, n) }
+            out.push(10)
+        }
+    } else {
+        let most = bytes.parse_u64(args[3]).unwrap() as usize
+        let t = tokenizer.from_json(fs.read(args[2])?, most)?
+        for line in bytes.lines(fs.read(args[4])?) {
+            if line.len() == 0 { continue }
+            let d = match json.parse(line) {
+                Ok(d) => d
+                Err(e) => { return Err(utf8.lossy(json.error_text(e))) }
+            }
+            let e = if json.kind(d, d.root) == json.STRING { t.encode(text(d, d.root)) } else {
+                t.encode_pair(text(d, json.at(d, d.root, 0).unwrap()), text(d, json.at(d, d.root, 1).unwrap()))
+            }
+            list(e.ids, inout out)
+            out.push(9)
+            list(e.types, inout out)
+            out.push(10)
+        }
+    }
+    fs.write(args[args.len() - 1], out)?
+    Ok(())
+}

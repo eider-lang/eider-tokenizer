@@ -1,0 +1,288 @@
+//! tokenizer: turns text into the numbers a BERT model takes, by a model's `tokenizer.json`, and gives the same ones
+//! as Hugging Face's tokenizers.
+//!
+//! ```eider,ignore
+//! import std.fs
+//! import tokenizer
+//!
+//! fn main() -> Result[(), String] uses io, fs {
+//!     let t = tokenizer.from_json(fs.read("model/tokenizer.json".bytes())?, 512)?
+//!     let one = t.encode("The cat sat.")
+//!     let two = t.encode_pair("Where did the cat sit?", "The cat sat on the mat.")
+//!     print(one.ids)      // [101, 1996, 4937, 2938, 1012, 102]
+//!     print(two.types)
+//!     Ok(())
+//! }
+//! ```
+//!
+//! It reads WordPiece models with BERT's normalizer in lower case, which is what most small embedding and reranking
+//! models have. A file that asks for anything else is refused, never read as something it is not. The file's own
+//! truncation and padding are not used: the caller says how long an input may be, and nothing is padded.
+//!
+//! A Tokenizer is a value, so each task that is given one gets a copy (a few MB). Make one per long-lived worker.
+
+import core.sys
+import json
+import std.strings
+import std.utf8
+import tokenizer.bert
+
+/// A model's tokenizer. Make it with `from_json`.
+pub type Tokenizer = {
+    // Tokens that may start a word, and those that go on with one, without their "##". Keys are UTF-8.
+    first: Map[List[u8], u32], later: Map[List[u8], u32],
+    // Texts such as "[SEP]" that are a token wherever they stand, longest first.
+    special: List[(List[u8], u32)],
+    unknown: u32, cls: u32, sep: u32,
+    // The longest word that is looked up, in characters, and the longest token, in bytes.
+    longest_word: usize, longest_token: usize,
+    most: usize,
+}
+
+/// What a model takes for one text or pair: the tokens, and for each 0 if it is of the first text and 1 if of the second.
+/// All of them count: the attention mask is as many ones.
+pub type Encoding = { ids: List[u32], types: List[u32] }
+
+fn text_at(d: json.Doc, id: u32, key: str) -> Option[List[u8]] { json.as_str(d, json.field(d, id, key)?) }
+
+fn is_text(d: json.Doc, id: u32, key: str, want: str) -> bool {
+    match text_at(d, id, key) {
+        Some(t) => t == sys.lit(want)
+        None => false
+    }
+}
+
+fn is_bool(d: json.Doc, id: u32, key: str, want: bool) -> bool {
+    match json.field(d, id, key) {
+        Some(v) => json.as_bool(d, v) == Some(want)
+        None => false
+    }
+}
+
+fn part(d: json.Doc, id: u32, key: str) -> Result[u32, String] {
+    match json.field(d, id, key) {
+        Some(v) => Ok(v)
+        None => Err("tokenizer.json has no `{key}`")
+    }
+}
+
+// One text's or pair's layout as a word per piece: "[CLS]:0 A:0 [SEP]:0".
+fn layout(d: json.Doc, list: u32) -> Option[List[u8]] {
+    let mut out: List[u8] = List.new()
+    for i in 0..json.len(d, list) {
+        let piece = json.at(d, list, i)?
+        let body = json.val_at(d, piece, 0)?
+        if i > 0 { out.push(32) }
+        out.extend(text_at(d, body, "id")?)
+        out.push(58)
+        out.extend(json.num_text(d, json.field(d, body, "type_id")?)?)
+    }
+    Some(out)
+}
+
+fn has_layout(d: json.Doc, post: u32, key: str, want: str) -> bool {
+    match json.field(d, post, key) {
+        Some(list) => layout(d, list) == Some(sys.lit(want))
+        None => false
+    }
+}
+
+/// Read a `tokenizer.json`. `most` is the most tokens an input may have, those around the text included (512 for most
+/// BERT models, at least 3); longer texts are cut.
+pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
+    if most < 3 { return Err("a limit of {most} tokens leaves no room for text") }
+    let d = match json.parse(file) {
+        Ok(d) => d
+        Err(e) => { return Err("tokenizer.json, line {e.line}: {utf8.lossy(e.msg)}") }
+    }
+    let model = part(d, d.root, "model")?
+    if !is_text(d, model, "type", "WordPiece") { return Err(String.from("only WordPiece tokenizers are supported")) }
+    if !is_text(d, model, "continuing_subword_prefix", "##") { return Err(String.from("only `##` is supported before the later parts of a word")) }
+    let clean = part(d, d.root, "normalizer")?
+    let accents = part(d, clean, "strip_accents")?
+    if !is_text(d, clean, "type", "BertNormalizer") || !is_bool(d, clean, "clean_text", true) || !is_bool(d, clean, "lowercase", true) ||
+            !is_bool(d, clean, "handle_chinese_chars", true) || !(json.is_null(d, accents) || json.as_bool(d, accents) == Some(true)) {
+        return Err(String.from("only BertNormalizer in lower case and with its default settings is supported"))
+    }
+    if !is_text(d, part(d, d.root, "pre_tokenizer")?, "type", "BertPreTokenizer") { return Err(String.from("only BertPreTokenizer is supported")) }
+    let post = part(d, d.root, "post_processor")?
+    if !is_text(d, post, "type", "TemplateProcessing") || !has_layout(d, post, "single", "[CLS]:0 A:0 [SEP]:0") ||
+            !has_layout(d, post, "pair", "[CLS]:0 A:0 [SEP]:0 B:1 [SEP]:1") {
+        return Err(String.from("only BERT's layout, [CLS] text [SEP] text [SEP], is supported"))
+    }
+
+    let vocab = part(d, model, "vocab")?
+    let mut first: Map[List[u8], u32] = Map.new()
+    let mut later: Map[List[u8], u32] = Map.new()
+    let mut longest: usize = 0
+    for i in 0..json.len(d, vocab) {
+        let token = json.as_str(d, json.key_at(d, vocab, i).unwrap()).unwrap()
+        let id = match json.as_int(d, json.val_at(d, vocab, i).unwrap()) {
+            Some(n) if n >= 0 && n <= 2147483647 => n as u32
+            _ => { return Err(String.from("the vocabulary has a token without a number")) }
+        }
+        if token.len() > longest { longest = token.len() }
+        if token.len() > 2 && token[0] == 35 && token[1] == 35 { later.insert(token.slice(2, token.len()), id) }
+        first.insert(token, id)
+    }
+
+    let mut special: List[(List[u8], u32)] = List.new()
+    let added = part(d, d.root, "added_tokens")?
+    for i in 0..json.len(d, added) {
+        let a = json.at(d, added, i).unwrap()
+        let token = text_at(d, a, "content")
+        let id = json.as_int(d, part(d, a, "id")?)
+        for key in ["single_word", "lstrip", "rstrip", "normalized"] {
+            if !is_bool(d, a, key, false) { return Err("added tokens with `{key}` are not supported") }
+        }
+        match (token, id) {
+            (Some(t), Some(n)) if t.len() > 0 && n >= 0 && n <= 2147483647 => {
+                let mut at = special.len()
+                while at > 0 && special[at - 1].0.len() < t.len() { at -= 1 }
+                special.insert(at, (t, n as u32))
+            }
+            _ => { return Err(String.from("an added token has no text or no number")) }
+        }
+    }
+
+    let known = |t: List[u8]| -> Result[u32, String] {
+        for s in special { if s.0 == t { return Ok(s.1) } }
+        match first.get(t) {
+            Some(id) => Ok(id)
+            None => Err("the vocabulary has no {utf8.lossy(t)}")
+        }
+    }
+    let unknown = match text_at(d, model, "unk_token") {
+        Some(t) => known(t)?
+        None => { return Err(String.from("the model names no unknown token")) }
+    }
+    let longest_word = match json.as_int(d, part(d, model, "max_input_chars_per_word")?) {
+        Some(n) if n > 0 => n as usize
+        _ => { return Err(String.from("max_input_chars_per_word is not a number above 0")) }
+    }
+    let cls = known(sys.lit("[CLS]"))?
+    let sep = known(sys.lit("[SEP]"))?
+    Ok(Tokenizer(first, later, special, unknown, cls, sep, longest_word, longest, most))
+}
+
+impl Tokenizer {
+    /// One text, between [CLS] and [SEP].
+    fn encode[A: strings.Text](self, text: A) -> Encoding {
+        let mut a = self.up_to(text.text().bytes(), self.most)
+        if a.len() > self.most - 2 { a.truncate(self.most - 2) }
+        let mut e = Encoding(List.new(), List.new())
+        e.add(self.cls, 0)
+        for id in a { e.add(id, 0) }
+        e.add(self.sep, 0)
+        e
+    }
+
+    /// Two texts that are read together, as a reranker takes a question and an answer. If they are too long, the longer
+    /// one is cut first.
+    fn encode_pair[A: strings.Text, B: strings.Text](self, one: A, two: B) -> Encoding {
+        let mut a = self.up_to(one.text().bytes(), self.most)
+        let mut b = self.up_to(two.text().bytes(), self.most)
+        let room = self.most - 3
+        if a.len() + b.len() > room {
+            let short = if a.len() < b.len() { a.len() } else { b.len() }
+            if short * 2 <= room {
+                if a.len() > b.len() { a.truncate(room - short) } else { b.truncate(room - short) }
+            } else {
+                // The odd one goes to the longer, or to the second.
+                let swapped = a.len() > b.len()
+                a.truncate(if swapped { room - room / 2 } else { room / 2 })
+                b.truncate(if swapped { room / 2 } else { room - room / 2 })
+            }
+        }
+        let mut e = Encoding(List.new(), List.new())
+        e.add(self.cls, 0)
+        for id in a { e.add(id, 0) }
+        e.add(self.sep, 0)
+        for id in b { e.add(id, 1) }
+        e.add(self.sep, 1)
+        e
+    }
+
+    /// The tokens of a text alone, however many. It must be UTF-8.
+    fn tokens(self, text: List[u8]) -> List[u32] { self.up_to(text, usize.MAX) }
+
+    // The tokens up to the word that makes them `enough`. The reference stops there too, before it compares the lengths
+    // of a pair, so this decides which of two long texts gets the odd token.
+    fn up_to(self, text: List[u8], enough: usize) -> List[u32] {
+        let mut out: List[u32] = List.new()
+        let mut from: usize = 0
+        let mut i: usize = 0
+        while i < text.len() {
+            match self.special_at(text, i) {
+                Some(s) => {
+                    if self.plain(text.slice(from, i), enough, inout out) { return out }
+                    out.push(s.1)
+                    i += s.0
+                    from = i
+                }
+                None => { i += 1 }
+            }
+        }
+        self.plain(if from == 0 { text } else { text.slice(from, text.len()) }, enough, inout out)
+        out
+    }
+
+    // The length and number of the special token that starts at `i`.
+    fn special_at(self, text: List[u8], i: usize) -> Option[(usize, u32)] {
+        for s in self.special {
+            let n = s.0.len()
+            if text[i] != s.0[0] || i + n > text.len() { continue }
+            let mut k: usize = 1
+            while k < n && text[i + k] == s.0[k] { k += 1 }
+            if k == n { return Some((n, s.1)) }
+        }
+        None
+    }
+
+    // The tokens of a text without special ones. Whether there are `enough` now.
+    fn plain(self, text: List[u8], enough: usize, inout out: List[u32]) -> bool {
+        for word in bert.words(bert.normalize(utf8.decode_all(text))) {
+            if word.len() > self.longest_word { out.push(self.unknown) } else { self.word(word, inout out) }
+            if out.len() >= enough { return true }
+        }
+        false
+    }
+
+    // The longest token that the word starts with, then the longest that goes on from there. A word with a part that is
+    // no token is unknown as a whole.
+    fn word(self, word: List[u32], inout out: List[u32]) {
+        let start = out.len()
+        let mut w: List[u8] = List.new()
+        for c in word { utf8.push(inout w, c) }
+        let mut from: usize = 0
+        while from < w.len() {
+            let mut to = w.len()
+            if to - from > self.longest_token { to = from + self.longest_token }
+            let mut found: Option[u32] = None
+            while to > from {
+                if to == w.len() || (w[to] & 192) != 128 {
+                    let piece = w.slice(from, to)
+                    found = if from == 0 { self.first.get(piece) } else { self.later.get(piece) }
+                    if found.is_some() { break }
+                }
+                to -= 1
+            }
+            match found {
+                Some(id) => out.push(id)
+                None => {
+                    out.truncate(start)
+                    out.push(self.unknown)
+                    return
+                }
+            }
+            from = to
+        }
+    }
+}
+
+impl Encoding {
+    fn add(inout self, id: u32, kind: u32) {
+        self.ids.push(id)
+        self.types.push(kind)
+    }
+}

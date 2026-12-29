@@ -1,0 +1,31 @@
+""
+"The cat sat on the mat."
+"  Where\tdid\nthe CAT sit?!"
+"unbelievable tokenizers"
+"unbelievablex"
+"café CAFÉ café naïve"
+"日本 the日cat"
+"한"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"[SEP]the cat[MASK] [sep] [SEP"
+"a​b­b﻿e"
+"İ ß SS"
+"　the cat sat"
+"123_1#1"
+"##s"
+"ȩ〮〯́"
+"😀 cat"
+"; `"
+"the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the "
+"[SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP]"
+"áááááááááááááááááááááááááááááááááááááááá"
+["where did the cat sat?", "the cat sat on the mat"]
+["the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the ", "cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat "]
+["cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat cat ", "the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the "]
+["cat", "the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the "]
+["the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the ", "cat"]
+["", ""]
+["the the the the the the the the unbelievables", "unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables "]
+["unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables unbelievables ", "the the the the the the the the the the the the the the the the the the the the "]
+["[SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP][SEP]", "the the the the the the the the the the the the the the the the the the the the "]

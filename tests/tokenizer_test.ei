@@ -1,0 +1,84 @@
+// The answers in tests/data are the reference's (scripts/gen-data.sh).
+import core.sys
+import json
+import std.bytes
+import std.fs
+import std.strings
+import std.utf8
+import tokenizer
+
+fn shown(e: tokenizer.Encoding) -> String {
+    let mut ids: List[String] = List.new()
+    let mut types: List[String] = List.new()
+    for id in e.ids { ids.push("{id}") }
+    for t in e.types { types.push("{t}") }
+    let left = strings.join(ids, " ")
+    let right = strings.join(types, " ")
+    "{left}\t{right}"
+}
+
+fn text(d: json.Doc, id: u32) -> String { String.from_bytes(json.as_str(d, id).unwrap()).unwrap() }
+
+fn file(name: str) -> List[u8] uses fs {
+    let mut path = sys.lit("tests/data/")
+    path.extend(sys.lit(name))
+    fs.read(path).unwrap()
+}
+
+fn answers(most: usize) -> List[String] uses fs {
+    let t = tokenizer.from_json(file("tokenizer.json"), most).unwrap()
+    let mut out: List[String] = List.new()
+    for line in bytes.lines(file("texts.jsonl")) {
+        let d = match json.parse(line) {
+            Ok(d) => d
+            Err(_) => panic("texts.jsonl")
+        }
+        out.push(shown(if json.kind(d, d.root) == json.STRING { t.encode(text(d, d.root)) } else {
+            t.encode_pair(text(d, json.at(d, d.root, 0).unwrap()), text(d, json.at(d, d.root, 1).unwrap()))
+        }))
+    }
+    out
+}
+
+fn compare(most: usize) uses io, fs {
+    let want = strings.lines(utf8.lossy(fs.read("tests/data/ids-{most}.txt".bytes()).unwrap()))
+    let got = answers(most)
+    let mut wrong = 0
+    for i in 0..want.len() {
+        if i >= got.len() || got[i] != want[i] {
+            print("FAIL at most {most}, line {i + 1}: {want[i]}")
+            wrong += 1
+        }
+    }
+    print("at most {most}: {got.len()} texts, {wrong} wrong")
+}
+
+// What `from_json` says to the file with one part of it changed.
+fn refused(from: str, to: str) uses io, fs {
+    let whole = utf8.lossy(file("tokenizer.json"))
+    let changed = strings.replace_n(whole, from, to, 1)
+    if changed == whole { print("FAIL nothing to change: {from}") }
+    match tokenizer.from_json(changed.bytes(), 512) {
+        Ok(_) => print("FAIL taken: {to}")
+        Err(e) => print(e)
+    }
+}
+
+fn main() uses io, fs {
+    let limits: List[usize] = List[512, 16, 9, 3]
+    for most in limits { compare(most) }
+    refused("\"WordPiece\",\n  \"unk_token\"", "\"BPE\",\n  \"unk_token\"")
+    refused("\"lowercase\": true", "\"lowercase\": false")
+    refused("\"strip_accents\": null", "\"strip_accents\": false")
+    refused("\"type\": \"BertPreTokenizer\"", "\"type\": \"Whitespace\"")
+    refused("\"type_id\": 1", "\"type_id\": 0")
+    refused("\"lstrip\": false", "\"lstrip\": true")
+    refused("\"unk_token\": \"[UNK]\"", "\"unk_token\": \"[NONE]\"")
+    refused("\"cat\": 6", "\"cat\": -6")
+    refused("\"vocab\"", "\"words\"")
+    refused("\"model\"", "model")
+    match tokenizer.from_json(file("tokenizer.json"), 2) {
+        Ok(_) => print("FAIL no room")
+        Err(e) => print(e)
+    }
+}

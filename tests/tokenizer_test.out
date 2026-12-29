@@ -1,0 +1,15 @@
+at most 512: 31 texts, 0 wrong
+at most 16: 31 texts, 0 wrong
+at most 9: 31 texts, 0 wrong
+at most 3: 31 texts, 0 wrong
+only WordPiece tokenizers are supported
+only BertNormalizer in lower case and with its default settings is supported
+only BertNormalizer in lower case and with its default settings is supported
+only BertPreTokenizer is supported
+only BERT's layout, [CLS] text [SEP] text [SEP], is supported
+added tokens with `lstrip` are not supported
+the vocabulary has no [NONE]
+the vocabulary has a token without a number
+tokenizer.json has no `vocab`
+tokenizer.json, line 156: expected a string key in an object
+a limit of 2 tokens leaves no room for text

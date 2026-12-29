@@ -1,0 +1,110 @@
+//! tokenizer.bert: BERT's text cleaning. `normalize` removes control characters, turns all white space into spaces,
+//! sets Chinese characters apart, takes accents off and makes letters lower case, as Hugging Face's BertNormalizer
+//! does with its default settings. `words` splits the result at spaces and around punctuation.
+
+import tokenizer.bert_data as data
+
+// Where the ranges of a table (first, last, first, last...) hold `c`.
+fn within(table: List[u32], c: u32) -> bool {
+    let mut low: usize = 0
+    let mut high = table.len() / 2
+    while low < high {
+        let mid = (low + high) / 2
+        if table[mid * 2 + 1] < c { low = mid + 1 } else { high = mid }
+    }
+    low * 2 < table.len() && table[low * 2] <= c
+}
+
+// The index of the first key that is `c` or more; keys are `step` apart.
+fn seek(table: List[u32], step: usize, c: u32) -> usize {
+    let mut low: usize = 0
+    let mut high = table.len() / step
+    while low < high {
+        let mid = (low + high) / 2
+        if table[mid * step] < c { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+fn class_of(c: u32) -> u32 {
+    if c < data.CLASSES[0] { return 0 }
+    let i = seek(data.CLASSES, 2, c) * 2
+    if i < data.CLASSES.len() && data.CLASSES[i] == c { data.CLASSES[i + 1] } else { 0 }
+}
+
+/// Whether BERT makes this character a word of its own.
+pub fn is_punctuation(c: u32) -> bool {
+    if c < 128 { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) }
+    within(data.PUNCTUATION, c)
+}
+
+// Add `c`, before marks of a higher class that are waiting at the end.
+fn place(inout out: List[u32], c: u32) {
+    out.push(c)
+    let class = class_of(c)
+    if class == 0 { return }
+    let mut i = out.len() - 1
+    while i > 0 && class_of(out[i - 1]) > class {
+        out[i] = out[i - 1]
+        out[i - 1] = c
+        i -= 1
+    }
+}
+
+fn form(inout out: List[u32], c: u32) {
+    if c >= 44032 && c <= 55203 {
+        // A Hangul syllable is two or three letters.
+        let s = c - 44032
+        out.push(4352 + s / 588)
+        out.push(4449 + s % 588 / 28)
+        if s % 28 != 0 { out.push(4519 + s % 28) }
+        return
+    }
+    if within(data.DROPPED, c) { return }
+    let i = seek(data.FROM, 1, c)
+    if i < data.FROM.len() && data.FROM[i] == c {
+        for k in data.AT[i] as usize..data.AT[i + 1] as usize { place(inout out, data.TO[k]) }
+    } else {
+        place(inout out, c)
+    }
+}
+
+/// The normal form of a text's characters.
+pub fn normalize(text: List[u32]) -> List[u32] {
+    let mut out: List[u32] = List.new()
+    for c in text {
+        if c < 128 {
+            if c >= 65 && c <= 90 {
+                out.push(c + 32)
+            } else if c >= 32 && c < 127 {
+                out.push(c)
+            } else if c >= 9 && c <= 13 {
+                form(inout out, c)
+            }
+        } else if within(data.PADDED, c) {
+            out.push(32)
+            form(inout out, c)
+            out.push(32)
+        } else {
+            form(inout out, c)
+        }
+    }
+    out
+}
+
+/// The words of a normalized text, with each punctuation mark a word.
+pub fn words(text: List[u32]) -> List[List[u32]] {
+    let mut out: List[List[u32]] = List.new()
+    let mut word: List[u32] = List.new()
+    for c in text {
+        let mark = is_punctuation(c)
+        if c == 32 || mark {
+            if word.len() > 0 { out.push(word.take()) }
+            if mark { out.push(List[c]) }
+        } else {
+            word.push(c)
+        }
+    }
+    if word.len() > 0 { out.push(word) }
+    out
+}
