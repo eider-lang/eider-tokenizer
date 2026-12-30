@@ -19,7 +19,8 @@
 //! models have. A file that asks for anything else is refused, never read as something it is not. The file's own
 //! truncation and padding are not used: the caller says how long an input may be, and nothing is padded.
 //!
-//! A Tokenizer is a value, so each task that is given one gets a copy (a few MB). Make one per long-lived worker.
+//! A Tokenizer is a value, so each task that is given one gets a copy (about 1 MB). Make one per long-lived worker, or
+//! keep a few in a channel and take one for each text: handing one over costs next to nothing.
 
 import core.sys
 import json
@@ -29,14 +30,95 @@ import tokenizer.bert
 
 /// A model's tokenizer. Make it with `from_json`.
 pub type Tokenizer = {
-    // Tokens that may start a word, and those that go on with one, without their "##". Keys are UTF-8.
-    first: Map[List[u8], u32], later: Map[List[u8], u32],
+    words: Vocabulary,
     // Texts such as "[SEP]" that are a token wherever they stand, longest first.
     special: List[(List[u8], u32)],
     unknown: u32, cls: u32, sep: u32,
     // The longest word that is looked up, in characters, and the longest token, in bytes.
     longest_word: usize, longest_token: usize,
     most: usize,
+}
+
+// The tokens and their numbers in a few flat lists, which are cheap to hand to another thread. `text` is all tokens one
+// after another, the token `i` from `starts[i]` to `starts[i + 1]`. `slots` is a hash table: a token's place in the other
+// lists plus 1, or 0. It is at least half empty, so what is not there is soon known.
+type Vocabulary = { text: List[u8], starts: List[u32], ids: List[u32], slots: List[u32] }
+
+// FNV-1a. A token that goes on with a word begins with "##", so its hash goes on from that of "##".
+const SEED: u64 = 14695981039346656037
+
+fn hash_on(h: u64, b: u8) -> u64 { (h ^ (b as u64)) *% 1099511628211 }
+
+fn vocabulary(count: usize) -> Vocabulary {
+    let mut size: usize = 16
+    while size < count * 2 { size = size * 2 }
+    Vocabulary(List.new(), List[0], List.new(), List.filled(0, size))
+}
+
+impl Vocabulary {
+    // Where the search for a hash begins.
+    fn slot(self, h: u64) -> usize { ((h ^ (h >> 32)) & (self.slots.len() - 1) as u64) as usize }
+
+    // The place of the token that is `w` from `from` to `to`, after "##" if it goes on with a word; or else the slot it
+    // would have.
+    fn place(self, h: u64, w: List[u8], from: usize, to: usize, later: bool) -> (Option[usize], usize) {
+        let before: usize = if later { 2 } else { 0 }
+        let mut at = self.slot(h)
+        while self.slots[at] != 0 {
+            let i = self.slots[at] as usize - 1
+            let start = self.starts[i] as usize
+            if self.starts[i + 1] as usize - start == to - from + before && (!later || (self.text[start] == 35 && self.text[start + 1] == 35)) {
+                let mut k: usize = 0
+                while from + k < to && self.text[start + before + k] == w[from + k] { k += 1 }
+                if from + k == to { return (Some(i), at) }
+            }
+            at = (at + 1) & (self.slots.len() - 1)
+        }
+        (None, at)
+    }
+
+    fn add(inout self, token: List[u8], id: u32) {
+        let mut h = SEED
+        for b in token { h = hash_on(h, b) }
+        match self.place(h, token, 0, token.len(), false) {
+            (Some(i), _) => { self.ids[i] = id }
+            (None, at) => {
+                self.text.extend(token)
+                self.starts.push(self.text.len() as u32)
+                self.ids.push(id)
+                self.slots[at] = self.ids.len() as u32
+            }
+        }
+    }
+
+    fn get(self, token: List[u8]) -> Option[u32] {
+        let mut h = SEED
+        for b in token { h = hash_on(h, b) }
+        self.place(h, token, 0, token.len(), false).0.map(|i: usize| -> u32 self.ids[i])
+    }
+
+    // The longest token that `w` goes on with at `from`, of at most `longest` bytes: its number and where it ends.
+    // `hashes` is room to work in.
+    fn longest(self, w: List[u8], from: usize, longest: usize, inout hashes: List[u64]) -> Option[(u32, usize)] {
+        let later = from > 0
+        let mut h = SEED
+        if later { h = hash_on(hash_on(h, 35), 35) }
+        hashes.clear()
+        let mut to = from.copy()
+        while to < w.len() && to - from < longest {
+            h = hash_on(h, w[to])
+            hashes.push(h)
+            to += 1
+        }
+        while to > from {
+            // Only where a character ends.
+            if to == w.len() || (w[to] & 192) != 128 {
+                if let Some(i) = self.place(hashes[to - from - 1], w, from, to, later).0 { return Some((self.ids[i], to)) }
+            }
+            to -= 1
+        }
+        None
+    }
 }
 
 /// What a model takes for one text or pair: the tokens, and for each 0 if it is of the first text and 1 if of the second.
@@ -112,8 +194,7 @@ pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
     }
 
     let vocab = part(d, model, "vocab")?
-    let mut first: Map[List[u8], u32] = Map.new()
-    let mut later: Map[List[u8], u32] = Map.new()
+    let mut words = vocabulary(json.len(d, vocab) as usize)
     let mut longest: usize = 0
     for i in 0..json.len(d, vocab) {
         let token = json.as_str(d, json.key_at(d, vocab, i).unwrap()).unwrap()
@@ -122,8 +203,7 @@ pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
             _ => { return Err(String.from("the vocabulary has a token without a number")) }
         }
         if token.len() > longest { longest = token.len() }
-        if token.len() > 2 && token[0] == 35 && token[1] == 35 { later.insert(token.slice(2, token.len()), id) }
-        first.insert(token, id)
+        words.add(token, id)
     }
 
     let mut special: List[(List[u8], u32)] = List.new()
@@ -147,7 +227,7 @@ pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
 
     let known = |t: List[u8]| -> Result[u32, String] {
         for s in special { if s.0 == t { return Ok(s.1) } }
-        match first.get(t) {
+        match words.get(t) {
             Some(id) => Ok(id)
             None => Err("the vocabulary has no {utf8.lossy(t)}")
         }
@@ -162,7 +242,7 @@ pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
     }
     let cls = known(sys.lit("[CLS]"))?
     let sep = known(sys.lit("[SEP]"))?
-    Ok(Tokenizer(first, later, special, unknown, cls, sep, longest_word, longest, most))
+    Ok(Tokenizer(words, special, unknown, cls, sep, longest_word, longest, most))
 }
 
 impl Tokenizer {
@@ -241,8 +321,9 @@ impl Tokenizer {
 
     // The tokens of a text without special ones. Whether there are `enough` now.
     fn plain(self, text: List[u8], enough: usize, inout out: List[u32]) -> bool {
+        let mut hashes: List[u64] = List.new()
         for word in bert.words(bert.normalize(utf8.decode_all(text))) {
-            if word.len() > self.longest_word { out.push(self.unknown) } else { self.word(word, inout out) }
+            if word.len() > self.longest_word { out.push(self.unknown) } else { self.word(word, inout hashes, inout out) }
             if out.len() >= enough { return true }
         }
         false
@@ -250,32 +331,23 @@ impl Tokenizer {
 
     // The longest token that the word starts with, then the longest that goes on from there. A word with a part that is
     // no token is unknown as a whole.
-    fn word(self, word: List[u32], inout out: List[u32]) {
+    fn word(self, word: List[u32], inout hashes: List[u64], inout out: List[u32]) {
         let start = out.len()
         let mut w: List[u8] = List.new()
         for c in word { utf8.push(inout w, c) }
         let mut from: usize = 0
         while from < w.len() {
-            let mut to = w.len()
-            if to - from > self.longest_token { to = from + self.longest_token }
-            let mut found: Option[u32] = None
-            while to > from {
-                if to == w.len() || (w[to] & 192) != 128 {
-                    let piece = w.slice(from, to)
-                    found = if from == 0 { self.first.get(piece) } else { self.later.get(piece) }
-                    if found.is_some() { break }
+            match self.words.longest(w, from, self.longest_token, inout hashes) {
+                Some((id, to)) => {
+                    out.push(id)
+                    from = to
                 }
-                to -= 1
-            }
-            match found {
-                Some(id) => out.push(id)
                 None => {
                     out.truncate(start)
                     out.push(self.unknown)
                     return
                 }
             }
-            from = to
         }
     }
 }
