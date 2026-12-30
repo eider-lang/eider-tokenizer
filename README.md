@@ -15,10 +15,10 @@
 
 ## Get started
 
-You need [Eider](https://github.com/eider-lang/eider-lang#get-started) 0.11. In a project (`eider new app` makes one):
+You need [Eider](https://github.com/eider-lang/eider-lang#get-started) 0.12. In a project (`eider new app` makes one):
 
 ```sh
-eider add tokenizer --git https://github.com/eider-lang/eider-tokenizer.git --version 0.11.0
+eider add tokenizer --git https://github.com/eider-lang/eider-tokenizer.git --version 0.12.0
 ```
 
 ## Example

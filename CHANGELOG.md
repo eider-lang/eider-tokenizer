@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+For Eider 0.12. Nothing else changes.
+
 ## 0.11.1
 
 The vocabulary is a few flat lists: a tokenizer takes less memory, is quicker, and costs little to hand to another thread.
