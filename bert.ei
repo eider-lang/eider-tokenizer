@@ -5,7 +5,7 @@
 import tokenizer.bert_data as data
 
 // Where the ranges of a table (first, last, first, last...) hold `c`.
-fn within(table: List[u32], c: u32) -> bool {
+private fn within(table: List[u32], c: u32) -> bool {
     let mut low: usize = 0
     let mut high = table.len() / 2
     while low < high {
@@ -16,7 +16,7 @@ fn within(table: List[u32], c: u32) -> bool {
 }
 
 // The index of the first key that is `c` or more; keys are `step` apart.
-fn seek(table: List[u32], step: usize, c: u32) -> usize {
+private fn seek(table: List[u32], step: usize, c: u32) -> usize {
     let mut low: usize = 0
     let mut high = table.len() / step
     while low < high {
@@ -26,20 +26,20 @@ fn seek(table: List[u32], step: usize, c: u32) -> usize {
     low
 }
 
-fn class_of(c: u32) -> u32 {
+private fn class_of(c: u32) -> u32 {
     if c < data.CLASSES[0] { return 0 }
     let i = seek(data.CLASSES, 2, c) * 2
     if i < data.CLASSES.len() && data.CLASSES[i] == c { data.CLASSES[i + 1] } else { 0 }
 }
 
 /// Whether BERT makes this character a word of its own.
-pub fn is_punctuation(c: u32) -> bool {
+fn is_punctuation(c: u32) -> bool {
     if c < 128 { return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) }
     within(data.PUNCTUATION, c)
 }
 
 // Add `c`, before marks of a higher class that are waiting at the end.
-fn place(inout out: List[u32], c: u32) {
+private fn place(inout out: List[u32], c: u32) {
     out.push(c)
     let class = class_of(c)
     if class == 0 { return }
@@ -51,7 +51,7 @@ fn place(inout out: List[u32], c: u32) {
     }
 }
 
-fn form(inout out: List[u32], c: u32) {
+private fn form(inout out: List[u32], c: u32) {
     if c >= 44032 && c <= 55203 {
         // A Hangul syllable is two or three letters.
         let s = c - 44032
@@ -70,7 +70,7 @@ fn form(inout out: List[u32], c: u32) {
 }
 
 /// The normal form of a text's characters.
-pub fn normalize(text: List[u32]) -> List[u32] {
+fn normalize(text: List[u32]) -> List[u32] {
     let mut out: List[u32] = List.new()
     for c in text {
         if c < 128 {
@@ -93,7 +93,7 @@ pub fn normalize(text: List[u32]) -> List[u32] {
 }
 
 /// The words of a normalized text, with each punctuation mark a word.
-pub fn words(text: List[u32]) -> List[List[u32]] {
+fn words(text: List[u32]) -> List[List[u32]] {
     let mut out: List[List[u32]] = List.new()
     let mut word: List[u32] = List.new()
     for c in text {

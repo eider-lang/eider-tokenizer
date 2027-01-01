@@ -29,7 +29,7 @@ import std.utf8
 import tokenizer.bert
 
 /// A model's tokenizer. Make it with `from_json`.
-pub type Tokenizer = {
+type Tokenizer = {
     words: Vocabulary,
     // Texts such as "[SEP]" that are a token wherever they stand, longest first.
     special: List[(List[u8], u32)],
@@ -42,14 +42,14 @@ pub type Tokenizer = {
 // The tokens and their numbers in a few flat lists, which are cheap to hand to another thread. `text` is all tokens one
 // after another, the token `i` from `starts[i]` to `starts[i + 1]`. `slots` is a hash table: a token's place in the other
 // lists plus 1, or 0. It is at least half empty, so what is not there is soon known.
-type Vocabulary = { text: List[u8], starts: List[u32], ids: List[u32], slots: List[u32] }
+private type Vocabulary = { text: List[u8], starts: List[u32], ids: List[u32], slots: List[u32] }
 
 // FNV-1a. A token that goes on with a word begins with "##", so its hash goes on from that of "##".
-const SEED: u64 = 14695981039346656037
+private const SEED: u64 = 14695981039346656037
 
-fn hash_on(h: u64, b: u8) -> u64 { (h ^ (b as u64)) *% 1099511628211 }
+private fn hash_on(h: u64, b: u8) -> u64 { (h ^ (b as u64)) *% 1099511628211 }
 
-fn vocabulary(count: usize) -> Vocabulary {
+private fn vocabulary(count: usize) -> Vocabulary {
     let mut size: usize = 16
     while size < count * 2 { size = size * 2 }
     Vocabulary(List.new(), List[0], List.new(), List.filled(0, size))
@@ -123,25 +123,25 @@ impl Vocabulary {
 
 /// What a model takes for one text or pair: the tokens, and for each 0 if it is of the first text and 1 if of the second.
 /// All of them count: the attention mask is as many ones.
-pub type Encoding = { ids: List[u32], types: List[u32] }
+type Encoding = { ids: List[u32], types: List[u32] }
 
-fn text_at(d: json.Doc, id: u32, key: str) -> Option[List[u8]] { json.as_str(d, json.field(d, id, key)?) }
+private fn text_at(d: json.Doc, id: u32, key: str) -> Option[List[u8]] { json.as_str(d, json.field(d, id, key)?) }
 
-fn is_text(d: json.Doc, id: u32, key: str, want: str) -> bool {
+private fn is_text(d: json.Doc, id: u32, key: str, want: str) -> bool {
     match text_at(d, id, key) {
         Some(t) => t == sys.lit(want)
         None => false
     }
 }
 
-fn is_bool(d: json.Doc, id: u32, key: str, want: bool) -> bool {
+private fn is_bool(d: json.Doc, id: u32, key: str, want: bool) -> bool {
     match json.field(d, id, key) {
         Some(v) => json.as_bool(d, v) == Some(want)
         None => false
     }
 }
 
-fn part(d: json.Doc, id: u32, key: str) -> Result[u32, String] {
+private fn part(d: json.Doc, id: u32, key: str) -> Result[u32, String] {
     match json.field(d, id, key) {
         Some(v) => Ok(v)
         None => Err("tokenizer.json has no `{key}`")
@@ -149,7 +149,7 @@ fn part(d: json.Doc, id: u32, key: str) -> Result[u32, String] {
 }
 
 // One text's or pair's layout as a word per piece: "[CLS]:0 A:0 [SEP]:0".
-fn layout(d: json.Doc, list: u32) -> Option[List[u8]] {
+private fn layout(d: json.Doc, list: u32) -> Option[List[u8]] {
     let mut out: List[u8] = List.new()
     for i in 0..json.len(d, list) {
         let piece = json.at(d, list, i)?
@@ -162,7 +162,7 @@ fn layout(d: json.Doc, list: u32) -> Option[List[u8]] {
     Some(out)
 }
 
-fn has_layout(d: json.Doc, post: u32, key: str, want: str) -> bool {
+private fn has_layout(d: json.Doc, post: u32, key: str, want: str) -> bool {
     match json.field(d, post, key) {
         Some(list) => layout(d, list) == Some(sys.lit(want))
         None => false
@@ -171,7 +171,7 @@ fn has_layout(d: json.Doc, post: u32, key: str, want: str) -> bool {
 
 /// Read a `tokenizer.json`. `most` is the most tokens an input may have, those around the text included (512 for most
 /// BERT models, at least 3); longer texts are cut.
-pub fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
+fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
     if most < 3 { return Err("a limit of {most} tokens leaves no room for text") }
     let d = match json.parse(file) {
         Ok(d) => d

@@ -4,7 +4,7 @@
 //! the same tokens. Those have older Unicode data than std/unicode. Do not edit.
 
 /// Characters that are removed: first, last, first, last...
-pub const DROPPED: List[u32] = comptime List[
+const DROPPED: List[u32] = comptime List[
     0, 8, 11, 12, 14, 31, 127, 159, 173, 173, 768, 879, 1155, 1159, 1425, 1469,
     1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1536, 1541, 1552, 1562, 1564, 1564, 1611, 1631,
     1648, 1648, 1750, 1757, 1759, 1764, 1767, 1768, 1770, 1773, 1807, 1807, 1809, 1809, 1840, 1866,
@@ -44,12 +44,12 @@ pub const DROPPED: List[u32] = comptime List[
 ]
 
 /// Characters that are words of their own (Chinese): first, last...
-pub const PADDED: List[u32] = comptime List[
+const PADDED: List[u32] = comptime List[
     13312, 19903, 19968, 40959, 63744, 64255, 131072, 173791, 173824, 178207, 178464, 183983, 194560, 195103,
 ]
 
 /// Punctuation: first, last...
-pub const PUNCTUATION: List[u32] = comptime List[
+const PUNCTUATION: List[u32] = comptime List[
     33, 47, 58, 64, 91, 96, 123, 126, 161, 161, 167, 167, 171, 171, 182, 183,
     187, 187, 191, 191, 894, 894, 903, 903, 1370, 1375, 1417, 1418, 1470, 1470, 1472, 1472,
     1475, 1475, 1478, 1478, 1523, 1524, 1545, 1546, 1548, 1549, 1563, 1563, 1566, 1567, 1642, 1645,
@@ -73,7 +73,7 @@ pub const PUNCTUATION: List[u32] = comptime List[
 ]
 
 /// Characters that become others; Hangul syllables, which are computed, are not here.
-pub const FROM: List[u32] = comptime List[
+const FROM: List[u32] = comptime List[
     9, 10, 13, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77,
     78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 160, 192, 193,
     194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209,
@@ -277,7 +277,7 @@ pub const FROM: List[u32] = comptime List[
 ]
 
 /// Where in TO each one's replacement starts, and the end of the last.
-pub const AT: List[u32] = comptime List[
+const AT: List[u32] = comptime List[
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
     32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
@@ -481,7 +481,7 @@ pub const AT: List[u32] = comptime List[
 ]
 
 /// The replacements.
-pub const TO: List[u32] = comptime List[
+const TO: List[u32] = comptime List[
     32, 32, 32, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
     110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 32, 97, 97,
     97, 97, 97, 97, 230, 99, 101, 101, 101, 101, 105, 105, 105, 105, 240, 110,
@@ -688,7 +688,7 @@ pub const TO: List[u32] = comptime List[
 ]
 
 /// Marks that are kept and have a combining class, which orders them: character, class...
-pub const CLASSES: List[u32] = comptime List[
+const CLASSES: List[u32] = comptime List[
     2260, 230, 2261, 230, 2262, 230, 2263, 230, 2264, 230, 2265, 230, 2266, 230, 2267, 230,
     2268, 230, 2269, 230, 2270, 230, 2271, 230, 2272, 230, 2273, 230, 6980, 9, 7082, 9,
     7154, 9, 7155, 9, 7675, 230, 12334, 224, 12335, 224, 43347, 9, 43456, 9, 70080, 9,
