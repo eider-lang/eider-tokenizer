@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0
+
+For Eider 0.13. Nothing else changes.
+
 ## 0.12.0
 
 For Eider 0.12. Nothing else changes.
