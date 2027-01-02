@@ -1,5 +1,4 @@
 // The answers in tests/data are the reference's (scripts/gen-data.sh).
-import core.sys
 import json
 import std.bytes
 import std.fs
@@ -20,8 +19,8 @@ fn shown(e: tokenizer.Encoding) -> String {
 fn text(d: json.Doc, id: u32) -> String { String.from_bytes(json.as_str(d, id).unwrap()).unwrap() }
 
 fn file(name: str) -> List[u8] uses fs {
-    let mut path = sys.lit("tests/data/")
-    path.extend(sys.lit(name))
+    let mut path = "tests/data/".bytes()
+    path.extend(name.bytes())
     fs.read(path).unwrap()
 }
 

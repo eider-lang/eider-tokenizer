@@ -22,7 +22,6 @@
 //! A Tokenizer is a value, so each task that is given one gets a copy (about 1 MB). Make one per long-lived worker, or
 //! keep a few in a channel and take one for each text: handing one over costs next to nothing.
 
-import core.sys
 import json
 import std.strings
 import std.utf8
@@ -129,7 +128,7 @@ private fn text_at(d: json.Doc, id: u32, key: str) -> Option[List[u8]] { json.as
 
 private fn is_text(d: json.Doc, id: u32, key: str, want: str) -> bool {
     match text_at(d, id, key) {
-        Some(t) => t == sys.lit(want)
+        Some(t) => t == want.bytes()
         None => false
     }
 }
@@ -164,7 +163,7 @@ private fn layout(d: json.Doc, list: u32) -> Option[List[u8]] {
 
 private fn has_layout(d: json.Doc, post: u32, key: str, want: str) -> bool {
     match json.field(d, post, key) {
-        Some(list) => layout(d, list) == Some(sys.lit(want))
+        Some(list) => layout(d, list) == Some(want.bytes())
         None => false
     }
 }
@@ -240,8 +239,8 @@ fn from_json(file: List[u8], most: usize) -> Result[Tokenizer, String] {
         Some(n) if n > 0 => n as usize
         _ => { return Err(String.from("max_input_chars_per_word is not a number above 0")) }
     }
-    let cls = known(sys.lit("[CLS]"))?
-    let sep = known(sys.lit("[SEP]"))?
+    let cls = known("[CLS]".bytes())?
+    let sep = known("[SEP]".bytes())?
     Ok(Tokenizer(words, special, unknown, cls, sep, longest_word, longest, most))
 }
 

@@ -1,7 +1,6 @@
 // What scripts/compare.sh compares with the reference (tools/reference), in the same form:
 //   tokens normal                     every character's normal form
 //   tokens ids TOKENIZER.json MAX     for each line of stdin, a JSON text or [text, text]: ids TAB type ids
-import core.sys
 import json
 import std.bytes
 import std.env
@@ -24,7 +23,7 @@ fn text(d: json.Doc, id: u32) -> String { String.from_bytes(json.as_str(d, id).u
 fn main() -> Result[(), String] uses io, fs {
     let args = env.args()
     let mut out: List[u8] = List.new()
-    if args[1] == sys.lit("normal") {
+    if args[1] == "normal".bytes() {
         let last: u32 = 1114112
         for c in 1..last {
             if !utf8.is_scalar(c) { continue }
